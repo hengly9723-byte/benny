@@ -4,19 +4,32 @@ import { useRoute, useRouter } from 'vue-router'
 import { safeRedirectPath, useAuth } from '../composables/useAuth.js'
 import { loadExternalScript } from '../utils/loadScript.js'
 
-const emit = defineEmits(['error'])
+const props = defineProps({
+  mode: {
+    type: String,
+    default: 'signin',
+    validator: (value) => ['signin', 'link'].includes(value),
+  },
+})
+
+const emit = defineEmits(['error', 'linked'])
 
 const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID
 const buttonRef = ref(null)
 const router = useRouter()
 const route = useRoute()
-const { signInWithGoogle } = useAuth()
+const { signInWithGoogle, linkGoogle } = useAuth()
 
 const handleCredentialResponse = async (response) => {
   if (!response?.credential) return
   try {
-    await signInWithGoogle(response.credential)
-    await router.push(safeRedirectPath(route.query.redirect))
+    if (props.mode === 'link') {
+      const updatedUser = await linkGoogle(response.credential)
+      emit('linked', updatedUser)
+    } else {
+      await signInWithGoogle(response.credential)
+      await router.push(safeRedirectPath(route.query.redirect))
+    }
   } catch (err) {
     emit('error', err)
   }
@@ -58,6 +71,6 @@ onMounted(async () => {
     v-if="clientId"
     ref="buttonRef"
     class="w-10 h-10 flex items-center justify-center"
-    aria-label="Continue with Google"
+    :aria-label="mode === 'link' ? 'Connect Google' : 'Continue with Google'"
   ></div>
 </template>

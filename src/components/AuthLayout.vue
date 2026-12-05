@@ -8,7 +8,7 @@ import TelegramButton from './TelegramButton.vue'
 defineProps({
   title: { type: String, required: true },
   subtitle: { type: String, required: true },
-  showTelegram: { type: Boolean, default: false },
+  showTelegram: { type: Boolean, default: true },
 })
 
 const emit = defineEmits(['error'])

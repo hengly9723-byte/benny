@@ -80,6 +80,27 @@ export async function signInWithGoogle(credential) {
 }
 
 /**
+ * Link a Google account to the currently signed-in user.
+ */
+export async function linkGoogle(credential) {
+  const data = await request('/api/auth/google/link', {
+    method: 'POST',
+    body: JSON.stringify({ credential }),
+  })
+  user.value = data.user
+  return data.user
+}
+
+/**
+ * Disconnect Google from the currently signed-in user.
+ */
+export async function unlinkGoogle() {
+  const data = await request('/api/auth/google', { method: 'DELETE' })
+  user.value = data.user
+  return data.user
+}
+
+/**
  * Fetch a single-use server nonce for Telegram OIDC authentication.
  */
 export async function getTelegramNonce() {
@@ -88,7 +109,7 @@ export async function getTelegramNonce() {
 }
 
 /**
- * Sign in with a Telegram OIDC id_token (succeeds only for already-linked accounts).
+ * Sign in or sign up using a Telegram OIDC id_token.
  */
 export async function signInWithTelegram(idToken) {
   const data = await request('/api/auth/telegram', {
@@ -138,6 +159,8 @@ export function useAuth() {
     user,
     loadUser,
     signInWithGoogle,
+    linkGoogle,
+    unlinkGoogle,
     getTelegramNonce,
     signInWithTelegram,
     linkTelegram,
