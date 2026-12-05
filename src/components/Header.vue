@@ -1,17 +1,6 @@
 <script setup>
-import { computed } from 'vue'
 import { motion } from 'motion-v'
 import {UserRound, ShoppingCart, Bell, Heart} from 'lucide-vue-next'
-
-
-const isDark = computed(() =>
-  theme.value === 'dark' ||
-  (theme.value === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
-)
-
-const toggleTheme = (event) => {
-  setTheme(isDark.value ? 'light' : 'dark', event)
-}
 
 const links = [
   { to: '/', label: 'Home' },
