@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import Database from 'better-sqlite3'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
 import { openDatabase } from '../db.js'
 import { createServerApp } from '../app.js'
@@ -82,7 +83,9 @@ describe('Auth API', () => {
   async function signTelegramJwt(claims = {}, { key = telegramKeys.privateKey, kid = 't-1', exp = '10m', iss = 'https://oauth.telegram.org', aud = TELEGRAM_CLIENT_ID } = {}) {
     return new SignJWT({
       sub: '9988776655',
+      name: 'Alice TG',
       preferred_username: 'alice_tg',
+      picture: 'https://example.com/tg-alice.png',
       ...claims,
     })
       .setProtectedHeader({ alg: 'RS256', kid })
@@ -138,6 +141,38 @@ describe('Auth API', () => {
     }
   })
 
+  describe('Database migration', () => {
+    it('migrates legacy NOT NULL email/google_sub users table without losing existing rows', () => {
+      const legacyPath = path.join(tmpDir, 'legacy.db')
+      const legacy = new Database(legacyPath)
+      legacy.exec(`
+        CREATE TABLE users (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          email TEXT UNIQUE NOT NULL,
+          google_sub TEXT UNIQUE NOT NULL,
+          telegram_sub TEXT UNIQUE,
+          telegram_username TEXT,
+          avatar TEXT,
+          created_at INTEGER NOT NULL
+        );
+        INSERT INTO users (name, email, google_sub, created_at)
+        VALUES ('Legacy', 'legacy@example.com', 'g-legacy', 1000);
+      `)
+      legacy.close()
+
+      const migrated = openDatabase(legacyPath)
+      const row = migrated.prepare('SELECT * FROM users WHERE google_sub = ?').get('g-legacy')
+      assert.equal(row.email, 'legacy@example.com')
+
+      migrated.prepare('INSERT INTO users (name, telegram_sub, created_at) VALUES (?, ?, ?)').run('TG', 'tg-1', 2000)
+      const tgRow = migrated.prepare('SELECT * FROM users WHERE telegram_sub = ?').get('tg-1')
+      assert.equal(tgRow.email, null)
+      assert.equal(tgRow.google_sub, null)
+      migrated.close()
+    })
+  })
+
   describe('Google auth', () => {
     let firstUserId
 
@@ -154,6 +189,7 @@ describe('Auth API', () => {
       assert.equal(data.user.email, 'alice@example.com')
       assert.equal(data.user.name, 'Alice')
       assert.equal(data.user.avatar, 'https://example.com/alice.png')
+      assert.equal(data.user.googleLinked, true)
       assert.equal(data.user.telegramLinked, false)
       assert.equal(data.user.telegramUsername, null)
       assert.ok(Number.isInteger(data.user.id))
@@ -241,46 +277,129 @@ describe('Auth API', () => {
   })
 
   describe('Telegram auth, linking, and sessions', () => {
-    let aliceCookie
-    let aliceId
-    let bobCookie
+    let aliceGoogleCookie
+    let aliceGoogleId
+    let bobGoogleCookie
+    let tgDirectCookie
+    let tgDirectId
 
     before(async () => {
-      const aliceCred = await signGoogleJwt({ sub: 'google-alice-tg', email: 'tg-alice@example.com', name: 'Alice TG' })
+      const aliceCred = await signGoogleJwt({ sub: 'google-alice-tg', email: 'tg-alice@example.com', name: 'Alice G' })
       const aliceRes = await fetch(`${baseUrl}/api/auth/google`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ credential: aliceCred }),
       })
-      aliceCookie = cookiePair(extractSidCookie(aliceRes))
-      aliceId = (await aliceRes.json()).user.id
+      aliceGoogleCookie = cookiePair(extractSidCookie(aliceRes))
+      aliceGoogleId = (await aliceRes.json()).user.id
 
-      const bobCred = await signGoogleJwt({ sub: 'google-bob-tg', email: 'tg-bob@example.com', name: 'Bob TG' })
+      const bobCred = await signGoogleJwt({ sub: 'google-bob-tg', email: 'tg-bob@example.com', name: 'Bob G' })
       const bobRes = await fetch(`${baseUrl}/api/auth/google`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ credential: bobCred }),
       })
-      bobCookie = cookiePair(extractSidCookie(bobRes))
+      bobGoogleCookie = cookiePair(extractSidCookie(bobRes))
     })
 
-    it('returns 404 telegram_not_linked when Telegram is not linked and never creates an account', async () => {
-      const countBefore = db.prepare('SELECT COUNT(*) AS count FROM users').get().count
-      const nonce = await fetchNonce()
-      const idToken = await signTelegramJwt({ sub: 'tg-unlinked-1', nonce })
-
-      const res = await fetch(`${baseUrl}/api/auth/telegram`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id_token: idToken }),
+    it('creates a new account when signing in/up directly with Telegram and returns same id on repeat login', async () => {
+      const nonce1 = await fetchNonce()
+      const idToken1 = await signTelegramJwt({
+        sub: 'tg-direct-1',
+        name: 'Direct TG',
+        preferred_username: 'direct_tg',
+        picture: 'https://example.com/direct.png',
+        nonce: nonce1,
       })
 
-      assert.equal(res.status, 404)
-      const data = await res.json()
-      assert.equal(data.code, 'telegram_not_linked')
+      const res1 = await fetch(`${baseUrl}/api/auth/telegram`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id_token: idToken1 }),
+      })
 
-      const countAfter = db.prepare('SELECT COUNT(*) AS count FROM users').get().count
-      assert.equal(countAfter, countBefore)
+      assert.equal(res1.status, 200)
+      const body1 = await res1.json()
+      assert.equal(body1.user.name, 'Direct TG')
+      assert.equal(body1.user.email, null)
+      assert.equal(body1.user.avatar, 'https://example.com/direct.png')
+      assert.equal(body1.user.googleLinked, false)
+      assert.equal(body1.user.telegramLinked, true)
+      assert.equal(body1.user.telegramUsername, 'direct_tg')
+      tgDirectId = body1.user.id
+      tgDirectCookie = cookiePair(extractSidCookie(res1))
+      assert.ok(tgDirectCookie)
+
+      // Repeat Telegram login with a fresh nonce returns same user id
+      const nonce2 = await fetchNonce()
+      const idToken2 = await signTelegramJwt({ sub: 'tg-direct-1', nonce: nonce2 })
+      const res2 = await fetch(`${baseUrl}/api/auth/telegram`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id_token: idToken2 }),
+      })
+      assert.equal(res2.status, 200)
+      assert.equal((await res2.json()).user.id, tgDirectId)
+
+      // Replaying the same token (reused nonce) fails with 401
+      const replayRes = await fetch(`${baseUrl}/api/auth/telegram`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id_token: idToken2 }),
+      })
+      assert.equal(replayRes.status, 401)
+    })
+
+    it('prevents unlinking the only remaining login method (400)', async () => {
+      const unlinkTg = await fetch(`${baseUrl}/api/auth/telegram`, {
+        method: 'DELETE',
+        headers: { cookie: tgDirectCookie },
+      })
+      assert.equal(unlinkTg.status, 400)
+      assert.equal((await unlinkTg.json()).code, 'cannot_unlink_only_method')
+
+      const unlinkGoogle = await fetch(`${baseUrl}/api/auth/google`, {
+        method: 'DELETE',
+        headers: { cookie: aliceGoogleCookie },
+      })
+      assert.equal(unlinkGoogle.status, 400)
+      assert.equal((await unlinkGoogle.json()).code, 'cannot_unlink_only_method')
+    })
+
+    it('allows a Telegram-created user to link Google and then unlink Google', async () => {
+      const linkCred = await signGoogleJwt({
+        sub: 'google-for-tg-direct',
+        email: 'direct-tg@example.com',
+        name: 'Direct Google',
+      })
+      const linkRes = await fetch(`${baseUrl}/api/auth/google/link`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie: tgDirectCookie },
+        body: JSON.stringify({ credential: linkCred }),
+      })
+      assert.equal(linkRes.status, 200)
+      const linkedBody = await linkRes.json()
+      assert.equal(linkedBody.user.id, tgDirectId)
+      assert.equal(linkedBody.user.googleLinked, true)
+      assert.equal(linkedBody.user.email, 'direct-tg@example.com')
+
+      // Cannot link Google already owned by another user -> 409
+      const conflictRes = await fetch(`${baseUrl}/api/auth/google/link`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie: bobGoogleCookie },
+        body: JSON.stringify({ credential: linkCred }),
+      })
+      assert.equal(conflictRes.status, 409)
+
+      // Can unlink Google once Telegram is still linked
+      const unlinkRes = await fetch(`${baseUrl}/api/auth/google`, {
+        method: 'DELETE',
+        headers: { cookie: tgDirectCookie },
+      })
+      assert.equal(unlinkRes.status, 200)
+      const unlinkedBody = await unlinkRes.json()
+      assert.equal(unlinkedBody.user.googleLinked, false)
+      assert.equal(unlinkedBody.user.email, null)
     })
 
     it('rejects linking without a session (401)', async () => {
@@ -295,7 +414,7 @@ describe('Auth API', () => {
       assert.equal(res.status, 401)
     })
 
-    it('links Telegram to signed-in Google account and allows Telegram sign in', async () => {
+    it('links Telegram to Google account, detects conflicts (409), and allows unlinking', async () => {
       const linkNonce = await fetchNonce()
       const linkToken = await signTelegramJwt({
         sub: 'tg-alice-sub',
@@ -307,144 +426,102 @@ describe('Auth API', () => {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          cookie: aliceCookie,
+          cookie: aliceGoogleCookie,
         },
         body: JSON.stringify({ id_token: linkToken }),
       })
 
       assert.equal(linkRes.status, 200)
       const linkedBody = await linkRes.json()
-      assert.equal(linkedBody.user.id, aliceId)
+      assert.equal(linkedBody.user.id, aliceGoogleId)
       assert.equal(linkedBody.user.telegramLinked, true)
       assert.equal(linkedBody.user.telegramUsername, 'alice_tg')
 
-      // Now sign in via Telegram with a fresh nonce
-      const loginNonce = await fetchNonce()
-      const loginToken = await signTelegramJwt({
-        sub: 'tg-alice-sub',
-        preferred_username: 'alice_tg',
-        nonce: loginNonce,
+      // Conflict when linking same Telegram to Bob -> 409
+      const conflictNonce = await fetchNonce()
+      const conflictToken = await signTelegramJwt({ sub: 'tg-alice-sub', nonce: conflictNonce })
+      const conflictRes = await fetch(`${baseUrl}/api/auth/telegram/link`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          cookie: bobGoogleCookie,
+        },
+        body: JSON.stringify({ id_token: conflictToken }),
       })
+      assert.equal(conflictRes.status, 409)
 
+      // Sign in via Telegram returns Alice's Google user id
+      const loginNonce = await fetchNonce()
+      const loginToken = await signTelegramJwt({ sub: 'tg-alice-sub', nonce: loginNonce })
       const loginRes = await fetch(`${baseUrl}/api/auth/telegram`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id_token: loginToken }),
       })
-
       assert.equal(loginRes.status, 200)
-      const loginBody = await loginRes.json()
-      assert.equal(loginBody.user.id, aliceId)
-      assert.ok(extractSidCookie(loginRes))
+      assert.equal((await loginRes.json()).user.id, aliceGoogleId)
 
-      // Replaying the same token (reused nonce) fails with 401
-      const replayRes = await fetch(`${baseUrl}/api/auth/telegram`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id_token: loginToken }),
-      })
-      assert.equal(replayRes.status, 401)
-    })
-
-    it('rejects unknown Telegram nonce', async () => {
-      const idToken = await signTelegramJwt({ sub: 'tg-alice-sub', nonce: 'unknown-nonce-value' })
-      const res = await fetch(`${baseUrl}/api/auth/telegram`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id_token: idToken }),
-      })
-      assert.equal(res.status, 401)
-    })
-
-    it('rejects Telegram token with wrong audience', async () => {
-      const nonce = await fetchNonce()
-      const idToken = await signTelegramJwt({ sub: 'tg-alice-sub', nonce }, { aud: '999999999' })
-      const res = await fetch(`${baseUrl}/api/auth/telegram`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id_token: idToken }),
-      })
-      assert.equal(res.status, 401)
-    })
-
-    it('rejects Telegram token signed with forged key', async () => {
-      const nonce = await fetchNonce()
-      const idToken = await signTelegramJwt({ sub: 'tg-alice-sub', nonce }, { key: forgedKeys.privateKey })
-      const res = await fetch(`${baseUrl}/api/auth/telegram`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id_token: idToken }),
-      })
-      assert.equal(res.status, 401)
-    })
-
-    it('returns 409 when linking a Telegram already linked to another user', async () => {
-      const nonce = await fetchNonce()
-      const idToken = await signTelegramJwt({ sub: 'tg-alice-sub', preferred_username: 'alice_tg', nonce })
-
-      const res = await fetch(`${baseUrl}/api/auth/telegram/link`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          cookie: bobCookie,
-        },
-        body: JSON.stringify({ id_token: idToken }),
-      })
-      assert.equal(res.status, 409)
-    })
-
-    it('unlinks Telegram and subsequent Telegram sign in fails with 404', async () => {
+      // Unlink Telegram succeeds because Google is still linked
       const unlinkRes = await fetch(`${baseUrl}/api/auth/telegram`, {
         method: 'DELETE',
-        headers: { cookie: aliceCookie },
+        headers: { cookie: aliceGoogleCookie },
       })
       assert.equal(unlinkRes.status, 200)
       const unlinkBody = await unlinkRes.json()
       assert.equal(unlinkBody.user.telegramLinked, false)
       assert.equal(unlinkBody.user.telegramUsername, null)
+    })
 
-      const nonce = await fetchNonce()
-      const idToken = await signTelegramJwt({ sub: 'tg-alice-sub', nonce })
-      const loginRes = await fetch(`${baseUrl}/api/auth/telegram`, {
+    it('rejects unknown, expired, wrong-audience, and forged Telegram tokens', async () => {
+      const unknownRes = await fetch(`${baseUrl}/api/auth/telegram`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id_token: idToken }),
+        body: JSON.stringify({ id_token: await signTelegramJwt({ sub: 'tg-alice-sub', nonce: 'unknown-nonce' }) }),
       })
-      assert.equal(loginRes.status, 404)
-      assert.equal((await loginRes.json()).code, 'telegram_not_linked')
+      assert.equal(unknownRes.status, 401)
+
+      const expiredNonce = 'expired-nonce-123'
+      db.prepare('INSERT INTO telegram_nonces (nonce, expires_at) VALUES (?, ?)').run(expiredNonce, Date.now() - 1000)
+      const expiredRes = await fetch(`${baseUrl}/api/auth/telegram`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id_token: await signTelegramJwt({ sub: 'tg-alice-sub', nonce: expiredNonce }) }),
+      })
+      assert.equal(expiredRes.status, 401)
+
+      const wrongAudNonce = await fetchNonce()
+      const wrongAudRes = await fetch(`${baseUrl}/api/auth/telegram`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id_token: await signTelegramJwt({ sub: 'tg-alice-sub', nonce: wrongAudNonce }, { aud: '999999999' }) }),
+      })
+      assert.equal(wrongAudRes.status, 401)
+
+      const forgedNonce = await fetchNonce()
+      const forgedRes = await fetch(`${baseUrl}/api/auth/telegram`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id_token: await signTelegramJwt({ sub: 'tg-alice-sub', nonce: forgedNonce }, { key: forgedKeys.privateKey }) }),
+      })
+      assert.equal(forgedRes.status, 401)
     })
 
     it('signout invalidates the session cookie', async () => {
       const meBefore = await fetch(`${baseUrl}/api/auth/me`, {
-        headers: { cookie: aliceCookie },
+        headers: { cookie: aliceGoogleCookie },
       })
       assert.equal(meBefore.status, 200)
 
       const signoutRes = await fetch(`${baseUrl}/api/auth/signout`, {
         method: 'POST',
-        headers: { cookie: aliceCookie },
+        headers: { cookie: aliceGoogleCookie },
       })
       assert.equal(signoutRes.status, 200)
 
       const meAfter = await fetch(`${baseUrl}/api/auth/me`, {
-        headers: { cookie: aliceCookie },
+        headers: { cookie: aliceGoogleCookie },
       })
       assert.equal(meAfter.status, 401)
-    })
-
-    it('rejects expired Telegram nonce with 401', async () => {
-      const expiredNonce = 'expired-nonce-123'
-      db.prepare('INSERT INTO telegram_nonces (nonce, expires_at) VALUES (?, ?)').run(
-        expiredNonce,
-        Date.now() - 1000
-      )
-      const idToken = await signTelegramJwt({ sub: 'tg-alice-sub', nonce: expiredNonce })
-      const res = await fetch(`${baseUrl}/api/auth/telegram`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id_token: idToken }),
-      })
-      assert.equal(res.status, 401)
     })
 
     it('returns 503 when client ID env var is missing', async () => {

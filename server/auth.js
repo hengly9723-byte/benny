@@ -29,8 +29,9 @@ export function toPublicUser(user) {
   return {
     id: user.id,
     name: user.name,
-    email: user.email,
+    email: user.email ?? null,
     avatar: user.avatar ?? null,
+    googleLinked: Boolean(user.google_sub),
     telegramLinked: Boolean(user.telegram_sub),
     telegramUsername: user.telegram_username ?? null,
   }
@@ -181,12 +182,22 @@ export function createTokenVerifiers(config = {}) {
       throw new AuthError(401, 'invalid_nonce', 'Telegram token is missing nonce.')
     }
 
+    const username = typeof payload.preferred_username === 'string' && payload.preferred_username
+      ? payload.preferred_username
+      : null
+
+    const name = typeof payload.name === 'string' && payload.name.trim()
+      ? payload.name.trim()
+      : username
+        ? `@${username}`
+        : 'Telegram User'
+
     return {
       sub: String(payload.sub),
       nonce: payload.nonce,
-      username: typeof payload.preferred_username === 'string' && payload.preferred_username
-        ? payload.preferred_username
-        : null,
+      name,
+      username,
+      avatar: typeof payload.picture === 'string' && payload.picture ? payload.picture : null,
     }
   }
 

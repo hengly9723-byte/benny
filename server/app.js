@@ -39,13 +39,28 @@ export function createServerApp({
   const statements = {
     findUserById: db.prepare('SELECT * FROM users WHERE id = ?'),
     findUserByGoogleSub: db.prepare('SELECT * FROM users WHERE google_sub = ?'),
+    findUserByEmail: db.prepare('SELECT * FROM users WHERE email = ?'),
     findUserByTelegramSub: db.prepare('SELECT * FROM users WHERE telegram_sub = ?'),
     insertGoogleUser: db.prepare(`
       INSERT INTO users (name, email, google_sub, avatar, created_at)
       VALUES (?, ?, ?, ?, ?)
     `),
+    insertTelegramUser: db.prepare(`
+      INSERT INTO users (name, telegram_sub, telegram_username, avatar, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `),
+    updateGoogleLink: db.prepare(`
+      UPDATE users
+      SET google_sub = ?, email = ?, avatar = COALESCE(avatar, ?)
+      WHERE id = ?
+    `),
+    unlinkGoogle: db.prepare(`
+      UPDATE users SET google_sub = NULL, email = NULL WHERE id = ?
+    `),
     updateTelegramLink: db.prepare(`
-      UPDATE users SET telegram_sub = ?, telegram_username = ? WHERE id = ?
+      UPDATE users
+      SET telegram_sub = ?, telegram_username = ?, avatar = COALESCE(avatar, ?)
+      WHERE id = ?
     `),
     unlinkTelegram: db.prepare(`
       UPDATE users SET telegram_sub = NULL, telegram_username = NULL WHERE id = ?
@@ -133,6 +148,36 @@ export function createServerApp({
     return res.json({ user: toPublicUser(user) })
   })
 
+  app.post('/api/auth/google/link', requireAuth, async (req, res) => {
+    const profile = await verifiers.verifyGoogleToken(req.body?.credential)
+
+    const existingSub = statements.findUserByGoogleSub.get(profile.sub)
+    const existingEmail = statements.findUserByEmail.get(profile.email)
+    if ((existingSub && existingSub.id !== req.user.id) || (existingEmail && existingEmail.id !== req.user.id)) {
+      return res.status(409).json({
+        code: 'google_already_linked',
+        error: 'This Google account is already connected to another Benny. account.',
+      })
+    }
+
+    statements.updateGoogleLink.run(profile.sub, profile.email, profile.avatar, req.user.id)
+    const updatedUser = statements.findUserById.get(req.user.id)
+    return res.json({ user: toPublicUser(updatedUser) })
+  })
+
+  app.delete('/api/auth/google', requireAuth, (req, res) => {
+    if (!req.user.telegram_sub) {
+      return res.status(400).json({
+        code: 'cannot_unlink_only_method',
+        error: 'Connect Telegram before disconnecting Google so you do not lose access to your account.',
+      })
+    }
+
+    statements.unlinkGoogle.run(req.user.id)
+    const updatedUser = statements.findUserById.get(req.user.id)
+    return res.json({ user: toPublicUser(updatedUser) })
+  })
+
   app.get('/api/auth/telegram/nonce', (_req, res) => {
     const nonce = generateNonce()
     statements.insertNonce.run(nonce, Date.now() + NONCE_TTL_MS)
@@ -141,12 +186,16 @@ export function createServerApp({
 
   app.post('/api/auth/telegram', async (req, res) => {
     const verified = await verifyAndConsumeTelegram(req.body?.id_token)
-    const user = statements.findUserByTelegramSub.get(verified.sub)
+    let user = statements.findUserByTelegramSub.get(verified.sub)
     if (!user) {
-      return res.status(404).json({
-        code: 'telegram_not_linked',
-        error: 'No Benny. account is connected to this Telegram. Sign up with Google first, then connect Telegram on your account page.',
-      })
+      const result = statements.insertTelegramUser.run(
+        verified.name,
+        verified.sub,
+        verified.username,
+        verified.avatar,
+        Date.now()
+      )
+      user = statements.findUserById.get(result.lastInsertRowid)
     }
 
     createSessionForUser(res, user.id)
@@ -163,12 +212,19 @@ export function createServerApp({
       })
     }
 
-    statements.updateTelegramLink.run(verified.sub, verified.username, req.user.id)
+    statements.updateTelegramLink.run(verified.sub, verified.username, verified.avatar, req.user.id)
     const updatedUser = statements.findUserById.get(req.user.id)
     return res.json({ user: toPublicUser(updatedUser) })
   })
 
   app.delete('/api/auth/telegram', requireAuth, (req, res) => {
+    if (!req.user.google_sub) {
+      return res.status(400).json({
+        code: 'cannot_unlink_only_method',
+        error: 'Connect Google before disconnecting Telegram so you do not lose access to your account.',
+      })
+    }
+
     statements.unlinkTelegram.run(req.user.id)
     const updatedUser = statements.findUserById.get(req.user.id)
     return res.json({ user: toPublicUser(updatedUser) })
