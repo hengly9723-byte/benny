@@ -1,6 +1,10 @@
 <script setup>
 import { motion } from 'motion-v'
 import {UserRound, ShoppingCart, Bell, Heart} from 'lucide-vue-next'
+import UserAvatar from './UserAvatar.vue'
+import { useAuth } from '../composables/useAuth.js'
+
+const { user } = useAuth()
 
 const links = [
   { to: '/', label: 'Home' },
@@ -45,7 +49,10 @@ const links = [
         <button>
             <ShoppingCart :size="20" class="text-primary hover:text-hover cursor-pointer"/>
         </button>
-        <RouterLink to="/signin">
+        <RouterLink v-if="user" to="/account" aria-label="Account" class="flex items-center">
+            <UserAvatar :user="user" size-class="w-8 h-8 text-xs" />
+        </RouterLink>
+        <RouterLink v-else to="/signin" aria-label="Sign in" class="flex items-center">
             <UserRound :size="20" class="text-primary hover:text-hover cursor-pointer" />
         </RouterLink>
     </div>

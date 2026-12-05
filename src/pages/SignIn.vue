@@ -1,66 +1,40 @@
 <script setup>
-import { ref, reactive } from 'vue'
+import { ref } from 'vue'
 import AuthLayout from '../components/AuthLayout.vue'
-import PhoneField from '../components/PhoneField.vue'
-import PasswordField from '../components/PasswordField.vue'
 
-const activeTab = ref('phone')
+const errorMessage = ref('')
+const errorCode = ref('')
 
-const form = reactive({
-  countryCode: '+855',
-  phone: '',
-  email: '',
-  password: '',
-})
-
-const handleSubmit = () => {
-  // UI/UX placeholder for future login integration
+const handleError = (err) => {
+  errorMessage.value = err?.message || 'Sign in failed.'
+  errorCode.value = err?.code || ''
 }
 </script>
 
 <template>
-  <AuthLayout v-model:tab="activeTab" title="Welcome back!" subtitle="Sign in to enjoy a seamless shopping experience." tab-layout-id="signin-tab-underline" show-facebook
+  <AuthLayout
+    title="Welcome back!"
+    subtitle="Sign in to enjoy a seamless shopping experience."
+    show-telegram
+    @error="handleError"
   >
-    <form @submit.prevent="handleSubmit" class="space-y-3.5">
-      <!-- Mobile phone / Email -->
-      <PhoneField
-        v-if="activeTab === 'phone'"
-        v-model="form.phone"
-        v-model:country-code="form.countryCode"
-        label="Mobile phone"
-      />
-      <div v-else>
-        <label for="signin-email" class="block text-xs text-neutral-500 mb-1">Email</label>
-        <input
-          id="signin-email"
-          v-model="form.email"
-          type="email"
-          placeholder="Enter email"
-          class="w-full border border-line rounded-md px-3 py-2 text-xs text-primary placeholder:text-neutral-400 bg-transparent focus:outline-none focus:border-hover transition-colors"
-        />
-      </div>
-
-      <!-- Password -->
-      <PasswordField v-model="form.password" />
-
-      <!-- Forgot Password -->
-      <div class="flex justify-end">
-        <a href="#" @click.prevent class="text-xs text-rose-700 hover:underline">
-          Forgot password?
-        </a>
-      </div>
-
-      <!-- Submit Button -->
-      <button
-        type="submit"
-        class="w-full bg-neutral-900 hover:bg-black text-white text-xs font-semibold py-2.5 rounded-md cursor-pointer transition-colors"
+    <div
+      v-if="errorMessage"
+      role="alert"
+      class="mt-5 rounded-md border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-700"
+    >
+      <p>{{ errorMessage }}</p>
+      <RouterLink
+        v-if="errorCode === 'telegram_not_linked'"
+        to="/signup"
+        class="mt-1.5 inline-block font-medium underline hover:opacity-80"
       >
-        Login
-      </button>
-    </form>
+        Sign up with Google
+      </RouterLink>
+    </div>
 
     <template #footer>
-      <p class="text-xs text-neutral-500 text-center mt-4">
+      <p class="text-xs text-neutral-500 text-center mt-6">
         Don't have an account?
         <RouterLink to="/signup" class="text-rose-700 hover:underline font-medium">
           Sign Up
