@@ -15,7 +15,7 @@ import {
 } from './auth.js'
 
 /**
- * Build the Express 5 application configured with auth routes and middleware.
+ * Build the Express 5 application configured with independent Google and Telegram auth routes.
  */
 export function createServerApp({
   db,
@@ -39,7 +39,6 @@ export function createServerApp({
   const statements = {
     findUserById: db.prepare('SELECT * FROM users WHERE id = ?'),
     findUserByGoogleSub: db.prepare('SELECT * FROM users WHERE google_sub = ?'),
-    findUserByEmail: db.prepare('SELECT * FROM users WHERE email = ?'),
     findUserByTelegramSub: db.prepare('SELECT * FROM users WHERE telegram_sub = ?'),
     insertGoogleUser: db.prepare(`
       INSERT INTO users (name, email, google_sub, avatar, created_at)
@@ -48,22 +47,6 @@ export function createServerApp({
     insertTelegramUser: db.prepare(`
       INSERT INTO users (name, telegram_sub, telegram_username, avatar, created_at)
       VALUES (?, ?, ?, ?, ?)
-    `),
-    updateGoogleLink: db.prepare(`
-      UPDATE users
-      SET google_sub = ?, email = ?, avatar = COALESCE(avatar, ?)
-      WHERE id = ?
-    `),
-    unlinkGoogle: db.prepare(`
-      UPDATE users SET google_sub = NULL, email = NULL WHERE id = ?
-    `),
-    updateTelegramLink: db.prepare(`
-      UPDATE users
-      SET telegram_sub = ?, telegram_username = ?, avatar = COALESCE(avatar, ?)
-      WHERE id = ?
-    `),
-    unlinkTelegram: db.prepare(`
-      UPDATE users SET telegram_sub = NULL, telegram_username = NULL WHERE id = ?
     `),
     insertSession: db.prepare(`
       INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)
@@ -108,16 +91,6 @@ export function createServerApp({
     return next()
   }
 
-  const verifyAndConsumeTelegram = async (idToken) => {
-    const verified = await verifiers.verifyTelegramToken(idToken)
-    const consumed = statements.consumeNonce.get(verified.nonce, Date.now())
-    if (!consumed) {
-      console.warn('[auth] token verification failed: ERR_NONCE_INVALID')
-      throw new AuthError(401, 'invalid_nonce', 'Invalid or expired Telegram nonce.')
-    }
-    return verified
-  }
-
   const authLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: rateLimitMax,
@@ -126,7 +99,7 @@ export function createServerApp({
     message: { code: 'rate_limited', error: 'Too many authentication requests, please try again later.' },
   })
 
-  app.use('/api/auth', authLimiter)
+  app.use(['/api/auth', '/api/me'], authLimiter)
   app.use(express.json({ limit: '100kb' }))
 
   app.post('/api/auth/google', async (req, res) => {
@@ -148,36 +121,6 @@ export function createServerApp({
     return res.json({ user: toPublicUser(user) })
   })
 
-  app.post('/api/auth/google/link', requireAuth, async (req, res) => {
-    const profile = await verifiers.verifyGoogleToken(req.body?.credential)
-
-    const existingSub = statements.findUserByGoogleSub.get(profile.sub)
-    const existingEmail = statements.findUserByEmail.get(profile.email)
-    if ((existingSub && existingSub.id !== req.user.id) || (existingEmail && existingEmail.id !== req.user.id)) {
-      return res.status(409).json({
-        code: 'google_already_linked',
-        error: 'This Google account is already connected to another Benny. account.',
-      })
-    }
-
-    statements.updateGoogleLink.run(profile.sub, profile.email, profile.avatar, req.user.id)
-    const updatedUser = statements.findUserById.get(req.user.id)
-    return res.json({ user: toPublicUser(updatedUser) })
-  })
-
-  app.delete('/api/auth/google', requireAuth, (req, res) => {
-    if (!req.user.telegram_sub) {
-      return res.status(400).json({
-        code: 'cannot_unlink_only_method',
-        error: 'Connect Telegram before disconnecting Google so you do not lose access to your account.',
-      })
-    }
-
-    statements.unlinkGoogle.run(req.user.id)
-    const updatedUser = statements.findUserById.get(req.user.id)
-    return res.json({ user: toPublicUser(updatedUser) })
-  })
-
   app.get('/api/auth/telegram/nonce', (_req, res) => {
     const nonce = generateNonce()
     statements.insertNonce.run(nonce, Date.now() + NONCE_TTL_MS)
@@ -185,7 +128,13 @@ export function createServerApp({
   })
 
   app.post('/api/auth/telegram', async (req, res) => {
-    const verified = await verifyAndConsumeTelegram(req.body?.id_token)
+    const verified = await verifiers.verifyTelegramToken(req.body?.id_token)
+    const consumed = statements.consumeNonce.get(verified.nonce, Date.now())
+    if (!consumed) {
+      console.warn('[auth] token verification failed: ERR_NONCE_INVALID')
+      throw new AuthError(401, 'invalid_nonce', 'Invalid or expired Telegram nonce.')
+    }
+
     let user = statements.findUserByTelegramSub.get(verified.sub)
     if (!user) {
       const result = statements.insertTelegramUser.run(
@@ -202,34 +151,6 @@ export function createServerApp({
     return res.json({ user: toPublicUser(user) })
   })
 
-  app.post('/api/auth/telegram/link', requireAuth, async (req, res) => {
-    const verified = await verifyAndConsumeTelegram(req.body?.id_token)
-    const existing = statements.findUserByTelegramSub.get(verified.sub)
-    if (existing && existing.id !== req.user.id) {
-      return res.status(409).json({
-        code: 'telegram_already_linked',
-        error: 'This Telegram account is already connected to another Benny. account.',
-      })
-    }
-
-    statements.updateTelegramLink.run(verified.sub, verified.username, verified.avatar, req.user.id)
-    const updatedUser = statements.findUserById.get(req.user.id)
-    return res.json({ user: toPublicUser(updatedUser) })
-  })
-
-  app.delete('/api/auth/telegram', requireAuth, (req, res) => {
-    if (!req.user.google_sub) {
-      return res.status(400).json({
-        code: 'cannot_unlink_only_method',
-        error: 'Connect Google before disconnecting Telegram so you do not lose access to your account.',
-      })
-    }
-
-    statements.unlinkTelegram.run(req.user.id)
-    const updatedUser = statements.findUserById.get(req.user.id)
-    return res.json({ user: toPublicUser(updatedUser) })
-  })
-
   app.post('/api/auth/signout', (req, res) => {
     const cookies = parseCookies(req.headers.cookie)
     const token = cookies[SESSION_COOKIE]
@@ -240,7 +161,7 @@ export function createServerApp({
     return res.json({ ok: true })
   })
 
-  app.get('/api/auth/me', requireAuth, (req, res) => {
+  app.get(['/api/auth/me', '/api/me'], requireAuth, (req, res) => {
     return res.json({ user: toPublicUser(req.user) })
   })
 

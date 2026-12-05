@@ -31,8 +31,7 @@ export function toPublicUser(user) {
     name: user.name,
     email: user.email ?? null,
     avatar: user.avatar ?? null,
-    googleLinked: Boolean(user.google_sub),
-    telegramLinked: Boolean(user.telegram_sub),
+    provider: user.google_sub ? 'google' : 'telegram',
     telegramUsername: user.telegram_username ?? null,
   }
 }
