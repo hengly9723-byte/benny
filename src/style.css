@@ -1,0 +1,19 @@
+@import url('https://fonts.googleapis.com/css2?family=Kantumruy+Pro:ital,wght@0,100..700;1,100..700&family=Playwrite+FR+Trad:wght@100..400&family=Urbanist:ital,wght@0,100..900;1,100..900&display=swap');@import "bootstrap-icons/font/bootstrap-icons.css";
+@import "tailwindcss";
+
+@theme{
+  --font-logo: 'Playwrite FR Trad', cursive;
+  --font-primary: "Urbanist", sans-serif;
+  --font-secondary: "Kantumruy Pro", sans-serif;
+  --color-primary: #3f3e46;
+  --color-hover: #000000;
+  --color-line: #e1e1e0;
+  --color-background: #FFFFFF;
+}
+
+.dark{
+  --color-primary: #cfcece;
+  --color-line: #333334;
+  --color-background: #181819;
+  --color-hover: #FFFFFF;
+}
