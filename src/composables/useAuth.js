@@ -46,13 +46,17 @@ async function request(url, options = {}) {
 }
 
 /**
+ * Report whether initial session state has been loaded at least once.
+ */
+export function isUserLoaded() {
+  return loaded
+}
+
+/**
  * Fetch the signed-in user once per session, or force a fresh server check.
  */
 export async function loadUser(force = false) {
   if (loaded && !force) return user.value
-  if (force && loadPromise) {
-    await loadPromise
-  }
   if (!loadPromise) {
     loadPromise = (async () => {
       try {

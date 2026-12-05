@@ -6,7 +6,7 @@ import Orders from '../pages/Orders.vue'
 import Account from '../pages/Account.vue'
 import SignUp from '../pages/SignUp.vue'
 import SignIn from '../pages/SignIn.vue'
-import { loadUser, safeRedirectPath, user } from '../composables/useAuth.js'
+import { isUserLoaded, loadUser, safeRedirectPath, user } from '../composables/useAuth.js'
 
 const routes = [
   { path: '/', name: 'home', component: Home },
@@ -24,7 +24,20 @@ const router = createRouter({
 })
 
 router.beforeEach(async (to) => {
-  await loadUser(Boolean(to.meta.requiresAuth))
+  if (!isUserLoaded()) {
+    await loadUser()
+  } else if (to.meta.requiresAuth && user.value) {
+    // Revalidate in the background so clicks to protected pages feel instant
+    loadUser(true).then((currentUser) => {
+      const activeRoute = router.currentRoute.value
+      if (!currentUser && activeRoute.meta.requiresAuth) {
+        router.replace({
+          path: '/signin',
+          query: { redirect: safeRedirectPath(activeRoute.fullPath) },
+        })
+      }
+    })
+  }
 
   if (to.meta.requiresAuth && !user.value) {
     return {
