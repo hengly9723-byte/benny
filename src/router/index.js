@@ -24,7 +24,7 @@ const router = createRouter({
 })
 
 router.beforeEach(async (to) => {
-  await loadUser()
+  await loadUser(Boolean(to.meta.requiresAuth))
 
   if (to.meta.requiresAuth && !user.value) {
     return {

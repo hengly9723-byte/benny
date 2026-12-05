@@ -46,10 +46,13 @@ async function request(url, options = {}) {
 }
 
 /**
- * Fetch the signed-in user once per session.
+ * Fetch the signed-in user once per session, or force a fresh server check.
  */
-export async function loadUser() {
-  if (loaded) return user.value
+export async function loadUser(force = false) {
+  if (loaded && !force) return user.value
+  if (force && loadPromise) {
+    await loadPromise
+  }
   if (!loadPromise) {
     loadPromise = (async () => {
       try {
@@ -59,6 +62,7 @@ export async function loadUser() {
         user.value = null
       } finally {
         loaded = true
+        loadPromise = null
       }
       return user.value
     })()
@@ -67,7 +71,7 @@ export async function loadUser() {
 }
 
 /**
- * Sign in or sign up using a Google Identity Services credential JWT.
+ * Sign in or create an account using a Google Identity Services credential JWT.
  */
 export async function signInWithGoogle(credential) {
   const data = await request('/api/auth/google', {
@@ -80,27 +84,6 @@ export async function signInWithGoogle(credential) {
 }
 
 /**
- * Link a Google account to the currently signed-in user.
- */
-export async function linkGoogle(credential) {
-  const data = await request('/api/auth/google/link', {
-    method: 'POST',
-    body: JSON.stringify({ credential }),
-  })
-  user.value = data.user
-  return data.user
-}
-
-/**
- * Disconnect Google from the currently signed-in user.
- */
-export async function unlinkGoogle() {
-  const data = await request('/api/auth/google', { method: 'DELETE' })
-  user.value = data.user
-  return data.user
-}
-
-/**
  * Fetch a single-use server nonce for Telegram OIDC authentication.
  */
 export async function getTelegramNonce() {
@@ -109,7 +92,7 @@ export async function getTelegramNonce() {
 }
 
 /**
- * Sign in or sign up using a Telegram OIDC id_token.
+ * Sign in or create an account using a Telegram OIDC id_token.
  */
 export async function signInWithTelegram(idToken) {
   const data = await request('/api/auth/telegram', {
@@ -118,27 +101,6 @@ export async function signInWithTelegram(idToken) {
   })
   user.value = data.user
   loaded = true
-  return data.user
-}
-
-/**
- * Link a Telegram account to the currently signed-in user.
- */
-export async function linkTelegram(idToken) {
-  const data = await request('/api/auth/telegram/link', {
-    method: 'POST',
-    body: JSON.stringify({ id_token: idToken }),
-  })
-  user.value = data.user
-  return data.user
-}
-
-/**
- * Disconnect Telegram from the currently signed-in user.
- */
-export async function unlinkTelegram() {
-  const data = await request('/api/auth/telegram', { method: 'DELETE' })
-  user.value = data.user
   return data.user
 }
 
@@ -159,12 +121,8 @@ export function useAuth() {
     user,
     loadUser,
     signInWithGoogle,
-    linkGoogle,
-    unlinkGoogle,
     getTelegramNonce,
     signInWithTelegram,
-    linkTelegram,
-    unlinkTelegram,
     signOut,
   }
 }

@@ -4,32 +4,19 @@ import { useRoute, useRouter } from 'vue-router'
 import { safeRedirectPath, useAuth } from '../composables/useAuth.js'
 import { loadExternalScript } from '../utils/loadScript.js'
 
-const props = defineProps({
-  mode: {
-    type: String,
-    default: 'signin',
-    validator: (value) => ['signin', 'link'].includes(value),
-  },
-})
-
-const emit = defineEmits(['error', 'linked'])
+const emit = defineEmits(['error'])
 
 const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID
 const buttonRef = ref(null)
 const router = useRouter()
 const route = useRoute()
-const { signInWithGoogle, linkGoogle } = useAuth()
+const { signInWithGoogle } = useAuth()
 
 const handleCredentialResponse = async (response) => {
   if (!response?.credential) return
   try {
-    if (props.mode === 'link') {
-      const updatedUser = await linkGoogle(response.credential)
-      emit('linked', updatedUser)
-    } else {
-      await signInWithGoogle(response.credential)
-      await router.push(safeRedirectPath(route.query.redirect))
-    }
+    await signInWithGoogle(response.credential)
+    await router.push(safeRedirectPath(route.query.redirect))
   } catch (err) {
     emit('error', err)
   }
@@ -54,11 +41,14 @@ onMounted(async () => {
     })
 
     buttonRef.value.innerHTML = ''
+    const width = Math.floor(Math.min(buttonRef.value.clientWidth || 360, 400))
     googleAccounts.renderButton(buttonRef.value, {
-      type: 'icon',
-      shape: 'square',
-      size: 'large',
+      type: 'standard',
       theme: 'outline',
+      size: 'large',
+      text: 'continue_with',
+      shape: 'rectangular',
+      width,
     })
   } catch (err) {
     emit('error', err)
@@ -70,7 +60,7 @@ onMounted(async () => {
   <div
     v-if="clientId"
     ref="buttonRef"
-    class="w-10 h-10 flex items-center justify-center"
-    :aria-label="mode === 'link' ? 'Connect Google' : 'Continue with Google'"
+    class="w-full flex justify-center min-h-10"
+    aria-label="Continue with Google"
   ></div>
 </template>

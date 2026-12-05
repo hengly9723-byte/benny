@@ -6,24 +6,15 @@ import { loadExternalScript } from '../utils/loadScript.js'
 
 const TELEGRAM_SCRIPT_SRC = 'https://oauth.telegram.org/js/telegram-login.js?6'
 
-const props = defineProps({
-  mode: {
-    type: String,
-    default: 'signin',
-    validator: (value) => ['signin', 'link'].includes(value),
-  },
-})
-
-const emit = defineEmits(['error', 'linked'])
+const emit = defineEmits(['error'])
 
 const clientId = import.meta.env.VITE_TELEGRAM_CLIENT_ID
 const nonce = ref('')
 const busy = ref(false)
-const ready = ref(false)
 
 const router = useRouter()
 const route = useRoute()
-const { getTelegramNonce, signInWithTelegram, linkTelegram } = useAuth()
+const { getTelegramNonce, signInWithTelegram } = useAuth()
 
 const refreshNonce = async () => {
   try {
@@ -42,9 +33,7 @@ onMounted(async () => {
   }
 
   await Promise.allSettled([
-    loadExternalScript(TELEGRAM_SCRIPT_SRC).then(() => {
-      ready.value = Boolean(window.Telegram?.Login?.auth)
-    }),
+    loadExternalScript(TELEGRAM_SCRIPT_SRC),
     refreshNonce(),
   ])
 })
@@ -87,13 +76,8 @@ const handleClick = () => {
           return
         }
 
-        if (props.mode === 'link') {
-          const updatedUser = await linkTelegram(result.id_token)
-          emit('linked', updatedUser)
-        } else {
-          await signInWithTelegram(result.id_token)
-          await router.push(safeRedirectPath(route.query.redirect))
-        }
+        await signInWithTelegram(result.id_token)
+        await router.push(safeRedirectPath(route.query.redirect))
       } catch (err) {
         emit('error', err)
       } finally {
@@ -111,9 +95,10 @@ const handleClick = () => {
     type="button"
     @click="handleClick"
     :disabled="busy"
-    :aria-label="mode === 'link' ? 'Connect Telegram' : 'Continue with Telegram'"
-    class="w-10 h-10 border border-line rounded-md flex items-center justify-center bg-background hover:border-hover cursor-pointer transition-colors disabled:opacity-50"
+    aria-label="Continue with Telegram"
+    class="w-full h-10 border border-line rounded-[4px] flex items-center justify-center gap-2.5 bg-background text-sm font-medium text-hover hover:border-hover cursor-pointer transition-colors disabled:opacity-50"
   >
     <i class="bi bi-telegram text-[18px] text-[#229ED9]" aria-hidden="true"></i>
+    <span>Continue with Telegram</span>
   </button>
 </template>

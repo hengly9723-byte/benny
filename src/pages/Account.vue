@@ -1,42 +1,34 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import GoogleButton from '../components/GoogleButton.vue'
-import TelegramButton from '../components/TelegramButton.vue'
 import UserAvatar from '../components/UserAvatar.vue'
 import { useAuth } from '../composables/useAuth.js'
 
 const router = useRouter()
-const { user, unlinkGoogle, unlinkTelegram, signOut } = useAuth()
+const { user, signOut } = useAuth()
 
 const errorMessage = ref('')
 const busy = ref(false)
 
-const handleError = (err) => {
-  errorMessage.value = err?.message || 'Something went wrong.'
-}
+watch(user, (currentUser) => {
+  if (!currentUser) {
+    router.replace('/signin')
+  }
+})
 
-const handleLinked = () => {
-  errorMessage.value = ''
-}
-
-const runAction = async (action, onDone) => {
+const handleSignOut = async () => {
   if (busy.value) return
   busy.value = true
   errorMessage.value = ''
   try {
-    await action()
-    if (onDone) await onDone()
+    await signOut()
+    await router.push('/signin')
   } catch (err) {
-    handleError(err)
+    errorMessage.value = err?.message || 'Something went wrong.'
   } finally {
     busy.value = false
   }
 }
-
-const handleUnlinkGoogle = () => runAction(unlinkGoogle)
-const handleUnlinkTelegram = () => runAction(unlinkTelegram)
-const handleSignOut = () => runAction(signOut, () => router.push('/'))
 </script>
 
 <template>
@@ -53,74 +45,22 @@ const handleSignOut = () => runAction(signOut, () => router.push('/'))
         </div>
       </div>
 
-      <!-- Google Connection -->
+      <!-- Sign-in Method -->
       <div class="flex items-center justify-between gap-4 border-b border-line py-5">
-        <div class="min-w-0">
-          <p class="text-sm font-medium text-hover">Google</p>
-          <p v-if="user.googleLinked" class="truncate text-xs text-primary mt-0.5">
-            {{ user.email || 'Connected' }}
-          </p>
-          <p v-else class="text-xs text-primary mt-0.5">
-            Connect Google to add an email and backup sign-in.
-          </p>
-        </div>
-
-        <button
-          v-if="user.googleLinked && user.telegramLinked"
-          type="button"
-          @click="handleUnlinkGoogle"
-          :disabled="busy"
-          class="shrink-0 rounded-md border border-line px-3 py-1.5 text-xs font-medium text-primary hover:border-hover hover:text-hover cursor-pointer transition-colors disabled:opacity-50"
-        >
-          Disconnect
-        </button>
-        <span
-          v-else-if="user.googleLinked"
-          class="shrink-0 text-xs text-neutral-400"
-        >
-          Primary
+        <span class="text-sm font-medium text-hover">Signed in with</span>
+        <span class="inline-flex items-center gap-2 text-xs font-medium text-primary">
+          <i
+            v-if="user.provider === 'telegram'"
+            class="bi bi-telegram text-[15px] text-[#229ED9]"
+            aria-hidden="true"
+          ></i>
+          <i
+            v-else
+            class="bi bi-google text-[14px]"
+            aria-hidden="true"
+          ></i>
+          {{ user.provider === 'google' ? 'Google' : 'Telegram' }}
         </span>
-        <GoogleButton
-          v-else
-          mode="link"
-          @linked="handleLinked"
-          @error="handleError"
-        />
-      </div>
-
-      <!-- Telegram Connection -->
-      <div class="flex items-center justify-between gap-4 border-b border-line py-5">
-        <div class="min-w-0">
-          <p class="text-sm font-medium text-hover">Telegram</p>
-          <p v-if="user.telegramLinked" class="text-xs text-primary mt-0.5">
-            {{ user.telegramUsername ? `Connected as @${user.telegramUsername}` : 'Connected' }}
-          </p>
-          <p v-else class="text-xs text-primary mt-0.5">
-            Connect Telegram to sign in with it later.
-          </p>
-        </div>
-
-        <button
-          v-if="user.telegramLinked && user.googleLinked"
-          type="button"
-          @click="handleUnlinkTelegram"
-          :disabled="busy"
-          class="shrink-0 rounded-md border border-line px-3 py-1.5 text-xs font-medium text-primary hover:border-hover hover:text-hover cursor-pointer transition-colors disabled:opacity-50"
-        >
-          Disconnect
-        </button>
-        <span
-          v-else-if="user.telegramLinked"
-          class="shrink-0 text-xs text-neutral-400"
-        >
-          Primary
-        </span>
-        <TelegramButton
-          v-else
-          mode="link"
-          @linked="handleLinked"
-          @error="handleError"
-        />
       </div>
 
       <!-- Error Alert -->

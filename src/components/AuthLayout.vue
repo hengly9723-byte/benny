@@ -50,9 +50,9 @@ const goBack = () => {
         </p>
 
         <!-- Social Auth Buttons -->
-        <div class="mt-8 flex justify-center gap-3">
+        <div class="mt-8 flex flex-col gap-3">
           <GoogleButton @error="emit('error', $event)" />
-          <TelegramButton v-if="showTelegram" mode="signin" @error="emit('error', $event)" />
+          <TelegramButton v-if="showTelegram" @error="emit('error', $event)" />
         </div>
 
         <slot />
