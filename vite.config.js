@@ -12,7 +12,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [vue(), tailwindcss()],
     server: {
-      ...(tunnelHost ? { allowedHosts: [tunnelHost] } : {}),
+      ...(tunnelHost ? { host: '::', allowedHosts: [tunnelHost] } : {}),
       proxy: {
         '/api': 'http://localhost:3001',
       },
