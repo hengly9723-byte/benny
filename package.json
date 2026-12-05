@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "server": "node --env-file-if-exists=.env server/index.js",
     "dev:all": "concurrently -n server,vite -c cyan,green \"npm run server\" \"npm run dev\"",
-    "test:server": "node --test server/tests"
+    "test:server": "node --test \"server/tests/*.test.js\""
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
